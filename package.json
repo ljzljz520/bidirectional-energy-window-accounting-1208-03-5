@@ -1,0 +1,19 @@
+{
+  "name": "energy-settlement-console",
+  "version": "1.0.0",
+  "private": true,
+  "description": "储能试验功率区间结算台：跨日充放电台账、计量封签核对、2000万定点样本双核区间查询",
+  "scripts": {
+    "build": "mkdir -p build && gcc -O3 -std=c11 -D_GNU_SOURCE -Wall -Wextra -pthread core/main.c core/settle.c -o build/settle-core -lm",
+    "prestart": "npm run build",
+    "start": "node server/server.js",
+    "preverify": "npm run build",
+    "verify": "./build/settle-core verify --json",
+    "prebench": "npm run build",
+    "bench": "./build/settle-core bench --json",
+    "check": "node scripts/acceptance.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

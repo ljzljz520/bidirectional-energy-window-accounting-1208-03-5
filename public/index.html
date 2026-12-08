@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>储能试验 · 功率区间结算台</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22"><path d="M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12l1-8.5z" fill="currentColor"/></svg>
+    </div>
+    <div class="brand-text">
+      <h1>储能试验功率区间结算台</h1>
+      <p>Power Interval Settlement Console · 吸收 / 回送双口径对账</p>
+    </div>
+  </div>
+  <div class="top-meta">
+    <span class="meta-pill" id="enginePill"><i class="pulse-dot"></i>结算核心连接中…</span>
+    <span class="meta-pill" id="benchPill">双核压测待运行</span>
+    <span class="meta-pill clock" id="clockPill">--:--:--</span>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="kpi-row" aria-label="累计指标">
+    <article class="kpi kpi-charge">
+      <div class="kpi-label">吸收电量 · 充电累计</div>
+      <div class="kpi-value"><span id="kpiCharge">–</span><small>kWh</small></div>
+      <div class="kpi-sub" id="kpiChargeSeal">封签核对中…</div>
+    </article>
+    <article class="kpi kpi-discharge">
+      <div class="kpi-label">回送电量 · 放电累计</div>
+      <div class="kpi-value"><span id="kpiDischarge">–</span><small>kWh</small></div>
+      <div class="kpi-sub" id="kpiDischargeSeal">封签核对中…</div>
+    </article>
+    <article class="kpi">
+      <div class="kpi-label">净吸收（吸收 − 回送）</div>
+      <div class="kpi-value"><span id="kpiNet">–</span><small>kWh</small></div>
+      <div class="kpi-sub" id="kpiSpan">跨夜窗口 15.0 h</div>
+    </article>
+    <article class="kpi kpi-zero">
+      <div class="kpi-label">零功率时长 · 不计任一方</div>
+      <div class="kpi-value"><span id="kpiZero">–</span><small>分钟</small></div>
+      <div class="kpi-sub">Z-01 待机段 12-08 01:30–02:15</div>
+    </article>
+  </section>
+
+  <div class="grid">
+    <div class="col-main">
+      <section class="card timeline-card">
+        <div class="card-head wrap">
+          <div>
+            <h2>功率时间轴 <span class="tag">2026-12-07 16:00 → 12-08 09:00</span></h2>
+            <p class="hint">按住拖拽框选任意区间；单击记录段选中该段；选中后右侧即时结算</p>
+          </div>
+          <div class="legend">
+            <span><i class="dot charge"></i>充电·吸收</span>
+            <span><i class="dot discharge"></i>放电·回送</span>
+            <span><i class="dot zero"></i>零功率</span>
+            <span><i class="dot sel"></i>选中区间</span>
+          </div>
+        </div>
+        <div class="timeline-wrap" id="timelineWrap">
+          <canvas id="timeline" aria-label="功率时间轴，可拖拽选择区间"></canvas>
+          <div class="tooltip" id="tooltip" hidden></div>
+        </div>
+        <div class="preset-bar" id="presetBar">
+          <button class="chip" data-preset="whole">跨夜整算 R 窗 17:00–08:00</button>
+          <button class="chip" data-preset="cross">跨日记录 R-06 23:20–00:40</button>
+          <button class="chip" data-preset="day1">12-07 傍晚段</button>
+          <button class="chip" data-preset="day2">12-08 凌晨段</button>
+          <button class="chip chip-zero" data-preset="zero">零功率段 Z-01</button>
+        </div>
+      </section>
+
+      <section class="card records-card">
+        <div class="card-head">
+          <h2>跨日充放电记录 <span class="tag" id="recordCount"></span></h2>
+          <p class="hint">点击任意一行可在时间轴上定位并结算该记录</p>
+        </div>
+        <div class="table-wrap">
+          <table class="records-table" id="recordsTable">
+            <thead>
+              <tr><th>记录</th><th>时段（本地民用时间）</th><th>类型</th><th class="num">功率</th><th class="num">时长</th><th class="num">吸收 kWh</th><th class="num">回送 kWh</th></tr>
+            </thead>
+            <tbody id="recordsBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <aside class="col-side">
+      <section class="card settle-card">
+        <div class="card-head">
+          <h2>区间结算结果</h2>
+          <span class="status-badge" id="queryBadge">等待选择</span>
+        </div>
+        <div class="sel-range" id="selRangeLabel">—</div>
+        <div class="settle-grid">
+          <div class="settle-item charge">
+            <div class="si-label">吸收电量（充电）</div>
+            <div class="si-value"><span id="resCharge">–</span><small>kWh</small></div>
+          </div>
+          <div class="settle-item discharge">
+            <div class="si-label">回送电量（放电）</div>
+            <div class="si-value"><span id="resDischarge">–</span><small>kWh</small></div>
+          </div>
+        </div>
+        <div class="settle-rows">
+          <div class="sr"><span>区间时长</span><b id="resDuration">–</b></div>
+          <div class="sr"><span>零功率时长</span><b id="resZero">–</b></div>
+          <div class="sr"><span>净吸收（吸收 − 回送）</span><b id="resNet">–</b></div>
+          <div class="sr"><span>核算方式</span><b>定点 W·ms 精确累计</b></div>
+        </div>
+      </section>
+
+      <section class="card seal-card">
+        <div class="card-head">
+          <h2>计量封签核对</h2>
+          <span class="status-badge ok" id="sealBadge">核对中</span>
+        </div>
+        <div id="sealList" class="seal-list"></div>
+      </section>
+
+      <section class="card reconcile-card">
+        <div class="card-head">
+          <h2>跨夜整算 / 拆日合计</h2>
+          <span class="status-badge ok" id="splitBadge">核对中</span>
+        </div>
+        <table class="recon-table">
+          <thead><tr><th>口径</th><th class="num">吸收 kWh</th><th class="num">回送 kWh</th></tr></thead>
+          <tbody id="reconBody"></tbody>
+        </table>
+        <div class="diff-line" id="diffLine"></div>
+      </section>
+    </aside>
+  </div>
+
+  <section class="card bench-card">
+    <div class="card-head wrap">
+      <div>
+        <h2>双核定点样本批处理 <span class="tag">20,000,000 定点样本 · 80,000 次区间查询 · 2 工作线程</span></h2>
+        <p class="hint">C11 + pthread · int32 定点功率 + 分块前缀精确查询 · 整批阈值 1200 ms / 增量内存 220 MiB</p>
+      </div>
+      <button class="btn-primary" id="runBenchBtn" type="button">重新运行压测</button>
+    </div>
+    <div class="bench-grid">
+      <div class="bench-metric">
+        <div class="bm-label">整批用时</div>
+        <div class="bm-value" id="bmTotal">–</div>
+        <div class="bm-bar"><i id="bmTimeBar"></i></div>
+        <div class="bm-limit">红线 1200 ms</div>
+      </div>
+      <div class="bench-metric">
+        <div class="bm-label">样本构建 / 块前缀</div>
+        <div class="bm-value" id="bmBuild">–</div>
+        <div class="bm-limit" id="bmBuildSub">2000 万条定点样本</div>
+      </div>
+      <div class="bench-metric">
+        <div class="bm-label">8 万次区间查询</div>
+        <div class="bm-value" id="bmQuery">–</div>
+        <div class="bm-limit" id="bmQuerySub">双核并行 + 查询生成</div>
+      </div>
+      <div class="bench-metric">
+        <div class="bm-label">进程峰值 RSS</div>
+        <div class="bm-value" id="bmMem">–</div>
+        <div class="bm-bar"><i id="bmMemBar"></i></div>
+        <div class="bm-limit">红线 220 MiB</div>
+      </div>
+      <div class="bench-metric">
+        <div class="bm-label">正确性复核</div>
+        <div class="bm-value" id="bmCorrect">–</div>
+        <div class="bm-limit" id="bmChecksum">checksum –</div>
+      </div>
+      <div class="bench-metric">
+        <div class="bm-label">批处理吞吐</div>
+        <div class="bm-value" id="bmTput">–</div>
+        <div class="bm-limit" id="bmTputSub">样本/查询合计每秒</div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <span>储能试验功率区间结算台 · settle-core（C11 / pthread）· Node 零依赖服务托管</span>
+    <span id="footerStatus">初始化…</span>
+  </footer>
+</main>
+
+<script src="/app.js"></script>
+</body>
+</html>
