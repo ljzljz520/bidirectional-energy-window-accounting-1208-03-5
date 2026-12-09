@@ -8,6 +8,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
+const { PaperStore, PaperValidationError } = require('./paper-store');
 
 const ROOT = path.join(__dirname, '..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -20,6 +21,7 @@ const BUILD_ARGS = [
   '-O3', '-std=c11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-pthread',
   path.join(ROOT, 'core', 'main.c'),
   path.join(ROOT, 'core', 'settle.c'),
+  path.join(ROOT, 'core', 'paper.c'),
   '-o', CORE_BIN, '-lm',
 ];
 
@@ -166,6 +168,96 @@ function runBenchFresh() {
     .finally(() => { benchRunning = false; });
 }
 
+/* ---------- 纸账迁阅: C 纸账性能报告 (150 万区间账 / 证据 SLA) ---------- */
+
+let paperPerfCache = null;
+let paperPerfRunning = false;
+let paperPerfError = null;
+let paperPerfInflight = null;
+
+function runPaperPerf() {
+  return new Promise((resolve, reject) => {
+    if (!fs.existsSync(CORE_BIN)) {
+      reject(new Error('核心二进制不存在'));
+      return;
+    }
+    const child = spawn(CORE_BIN, ['paper', 'perf', '--json', '--threads', '4'], { cwd: ROOT });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      let parsed = null;
+      try { parsed = JSON.parse(out); } catch (_) { /* 保留退出码判断 */ }
+      if (code !== 0 || !parsed) {
+        reject(new Error(err.trim() || `paper perf 退出码 ${code}: ${out.slice(0, 200)}`));
+        return;
+      }
+      resolve(parsed);
+    });
+  });
+}
+
+function refreshPaperPerf() {
+  if (paperPerfInflight) return paperPerfInflight;
+  paperPerfRunning = true;
+  paperPerfError = null;
+  paperPerfInflight = runPaperPerf()
+    .then((r) => { paperPerfCache = r; return r; })
+    .catch((e) => { paperPerfError = e.message; throw e; })
+    .finally(() => { paperPerfRunning = false; paperPerfInflight = null; });
+  return paperPerfInflight;
+}
+
+function runPaperPerfFresh() {
+  paperPerfRunning = true;
+  return runPaperPerf()
+    .then((r) => { paperPerfCache = r; paperPerfError = null; return r; })
+    .catch((e) => { paperPerfError = e.message; throw e; })
+    .finally(() => { paperPerfRunning = false; });
+}
+
+/* ---------- 纸账迁阅: 包数据 + 持久化合并层 ---------- */
+
+let paperBundle = null;
+let paperStore = null;
+let paperReadyPromise = null;
+let paperWarm = 'idle';
+
+function paperCalc(dialMilli, multiplier, priceBp) {
+  return coreCall(`PAPER CALC ${Math.trunc(dialMilli)} ${Math.trunc(multiplier)} ${Math.trunc(priceBp)}`);
+}
+
+function initPaper() {
+  paperReadyPromise = (async () => {
+    try {
+      const bundle = await coreCall('PAPER BUNDLE');
+      if (!bundle || !bundle.ok || !Array.isArray(bundle.rows) || !bundle.new_volume_seal) {
+        throw new Error('PAPER BUNDLE 返回结构不完整');
+      }
+      paperBundle = bundle;
+      paperStore = new PaperStore();
+      paperStore.init(paperBundle);
+      paperWarm = 'warming';
+      coreCall('PAPER WARM').then((r) => {
+        paperWarm = r && r.ok ? 'ready' : 'failed';
+      }).catch((e) => { paperWarm = 'failed'; console.error('[paper] 预热失败:', e.message); });
+      refreshPaperPerf().catch((e) => console.error('[paper] 性能报告失败:', e.message));
+      console.log('[paper] 纸账迁阅已就绪: 48 盖章账 /', bundle.summary.rows_total, '行 / 新卷密封', bundle.new_volume_seal.fingerprint);
+    } catch (e) {
+      paperWarm = 'failed';
+      console.error('[paper] 初始化失败:', e.message);
+    }
+  })();
+  return paperReadyPromise;
+}
+
+async function paperReady() {
+  if (paperReadyPromise) await paperReadyPromise;
+  if (!paperStore || !paperBundle) throw new Error('纸账模块尚未就绪');
+}
+
 /* ---------- HTTP 工具 ---------- */
 
 const MIME = {
@@ -239,6 +331,12 @@ const server = http.createServer(async (req, res) => {
         ok: true,
         coreBinary: fs.existsSync(CORE_BIN),
         benchRunning,
+        paper: {
+          ready: !!paperStore,
+          warm: paperWarm,
+          perfRunning: paperPerfRunning,
+          perfPass: paperPerfCache ? !!paperPerfCache.pass : null,
+        },
         bench: benchCache ? {
           pass: benchCache.pass, total_ms: benchCache.total_ms,
           peak_rss_mib: benchCache.peak_rss_mib, samples: benchCache.samples,
@@ -281,6 +379,152 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    /* ---------------- 纸账迁阅 ---------------- */
+
+    if (p === '/api/paper/overview' && req.method === 'GET') {
+      await paperReady();
+      sendJson(res, 200, paperStore.mergeOverview(paperBundle));
+      return;
+    }
+
+    if (p === '/api/paper/bundle' && req.method === 'GET') {
+      const bundle = await coreCall('PAPER BUNDLE');
+      sendJson(res, bundle.ok ? 200 : 500, bundle);
+      return;
+    }
+
+    if (p === '/api/paper/health' && req.method === 'GET') {
+      sendJson(res, 200, {
+        ok: true, ready: !!paperStore, warm: paperWarm,
+        perfRunning: paperPerfRunning,
+        perf: paperPerfCache ? {
+          pass: paperPerfCache.pass, pass_open: paperPerfCache.pass_open,
+          pass_evidence: paperPerfCache.pass_evidence, pass_correct: paperPerfCache.pass_correct,
+          open_ms: paperPerfCache.open_ms, open_limit_ms: paperPerfCache.open_limit_ms,
+          evidence_max_ms: paperPerfCache.evidence_max_ms, evidence_limit_ms: paperPerfCache.evidence_limit_ms,
+          intervals: paperPerfCache.intervals, threads: paperPerfCache.threads,
+          mismatches: paperPerfCache.mismatches,
+        } : null,
+        perfError: paperPerfError,
+        newVolume: paperStore ? paperStore.state.newVolume : null,
+        verify: paperStore ? paperStore.verifyNewVolume(paperBundle) : null,
+      });
+      return;
+    }
+
+    const evMatch = p.match(/^\/api\/paper\/evidence\/([^/]+)$/);
+    if (evMatch && req.method === 'GET') {
+      await paperReady();
+      const evidenceId = decodeURIComponent(evMatch[1]);
+      if (!/^\d+$/.test(evidenceId)) {
+        sendJson(res, 400, { ok: false, error: 'evidence id 必须为数字' });
+        return;
+      }
+      const result = await coreCall(`PAPER EVIDENCE ${evidenceId}`);
+      sendJson(res, result.ok ? 200 : 404, result);
+      return;
+    }
+
+    if (p === '/api/paper/calc' && req.method === 'POST') {
+      const raw = await readBody(req);
+      let body = {};
+      try { body = raw ? JSON.parse(raw) : {}; } catch (_) { /* 校验兜底 */ }
+      const dialMilli = Number(
+        body.dial_milli != null ? body.dial_milli
+          : (body.dial_delta != null ? Math.round(Number(body.dial_delta) * 1000) : NaN),
+      );
+      const multiplier = Number(body.multiplier == null || body.multiplier === '' ? 0 : body.multiplier);
+      let priceBp;
+      if (body.price_bp != null && body.price_bp !== '') {
+        priceBp = Number(body.price_bp);
+      } else if (body.price_yuan != null && body.price_yuan !== '') {
+        priceBp = Math.round(Number(body.price_yuan) * 10000);
+      } else {
+        // 与 PaperStore 录入口径一致：单价留空时按资金流向取记账惯例价
+        priceBp = body.direction === 'discharge' ? 6800 : 7200;
+      }
+      if (!Number.isFinite(dialMilli) || dialMilli < 0 ||
+          !Number.isInteger(multiplier) || multiplier < 0 || multiplier > 10000 ||
+          !Number.isFinite(priceBp) || priceBp <= 0) {
+        sendJson(res, 400, { ok: false, error: '计算参数非法：需要 dial_milli>=0、整数 multiplier；单价留空时按流向取惯例 充电7200bp / 放电6800bp' });
+        return;
+      }
+      const result = await paperCalc(dialMilli, multiplier, priceBp);
+      sendJson(res, result.ok ? 200 : 400, result);
+      return;
+    }
+
+    if (p === '/api/paper/entries' && req.method === 'POST') {
+      await paperReady();
+      const raw = await readBody(req);
+      let body = {};
+      try { body = raw ? JSON.parse(raw) : {}; } catch (e) {
+        sendJson(res, 400, { ok: false, error: '请求体不是合法 JSON' });
+        return;
+      }
+      try {
+        const row = await paperStore.addEntry(body, paperCalc);
+        sendJson(res, 200, { ok: true, row, newVolume: paperStore.state.newVolume, verify: paperStore.verifyNewVolume(paperBundle) });
+      } catch (err) {
+        if (err instanceof PaperValidationError) sendJson(res, 400, { ok: false, error: err.message });
+        else throw err;
+      }
+      return;
+    }
+
+    const patchMatch = p.match(/^\/api\/paper\/entries\/([^/]+)$/);
+    if (patchMatch && req.method === 'PATCH') {
+      await paperReady();
+      const rowId = decodeURIComponent(patchMatch[1]);
+      const raw = await readBody(req);
+      let body = {};
+      try { body = raw ? JSON.parse(raw) : {}; } catch (_) { /* 仅取 multiplier */ }
+      try {
+        const row = await paperStore.patchEntry(rowId, body || {}, paperCalc);
+        sendJson(res, 200, { ok: true, row, newVolume: paperStore.state.newVolume, verify: paperStore.verifyNewVolume(paperBundle) });
+      } catch (err) {
+        if (err instanceof PaperValidationError) sendJson(res, 400, { ok: false, error: err.message });
+        else throw err;
+      }
+      return;
+    }
+
+    if (p === '/api/paper/migrate' && req.method === 'POST') {
+      await paperReady();
+      try {
+        const result = await paperStore.migrateSupplement(paperCalc);
+        sendJson(res, 200, result);
+      } catch (err) {
+        if (err instanceof PaperValidationError) sendJson(res, 400, { ok: false, error: err.message });
+        else throw err;
+      }
+      return;
+    }
+
+    if (p === '/api/paper/new-volume' && req.method === 'GET') {
+      await paperReady();
+      sendJson(res, 200, { ok: true, newVolume: paperStore.state.newVolume, verify: paperStore.verifyNewVolume(paperBundle) });
+      return;
+    }
+
+    if (p === '/api/paper/new-volume/verify' && req.method === 'POST') {
+      await paperReady();
+      sendJson(res, 200, { ok: true, ...paperStore.verifyNewVolume(paperBundle) });
+      return;
+    }
+
+    if (p === '/api/paper/perf' && req.method === 'POST') {
+      const report = await runPaperPerfFresh();
+      sendJson(res, 200, report);
+      return;
+    }
+
+    if (p === '/api/paper/perf' && req.method === 'GET') {
+      if (paperPerfCache) sendJson(res, 200, paperPerfCache);
+      else sendJson(res, 202, { status: paperPerfRunning ? 'running' : 'idle', error: paperPerfError });
+      return;
+    }
+
     if (p.startsWith('/api/')) {
       sendJson(res, 404, { ok: false, error: '未知 API: ' + p });
       return;
@@ -303,6 +547,7 @@ ensureCore();
 server.listen(PORT, HOST, () => {
   console.log(`[settle] 功率区间结算台已启动: http://localhost:${PORT}/ (host ${HOST})`);
   refreshBench().catch((e) => console.error('[settle] 启动压测失败:', e.message));
+  initPaper();
 });
 
 function shutdown() {

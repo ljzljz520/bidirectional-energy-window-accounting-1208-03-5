@@ -24,7 +24,19 @@
   </div>
 </header>
 
-<main class="layout">
+<nav class="view-tabs" role="tablist" aria-label="工作台视图切换">
+  <button type="button" class="view-tab active" id="tabConsole" data-view="console" role="tab" aria-selected="true">
+    <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12l1-8.5z" fill="currentColor"/></svg>
+    功率结算台
+  </button>
+  <button type="button" class="view-tab" id="tabPaper" data-view="paper" role="tab" aria-selected="false">
+    <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17.5H6.5A2.5 2.5 0 0 0 4 22zm2.5 0A1.5 1.5 0 0 0 5 6v12.2c.45-.13.95-.2 1.5-.2H19V4.5zM8 7h8v1.8H8zm0 3.5h8v1.8H8z" fill="currentColor"/></svg>
+    纸账迁阅
+    <span class="tab-count" id="paperTabBadge" hidden></span>
+  </button>
+</nav>
+
+<main class="layout" id="viewConsole">
   <section class="kpi-row" aria-label="累计指标">
     <article class="kpi kpi-charge">
       <div class="kpi-label">吸收电量 · 充电累计</div>
@@ -189,6 +201,231 @@
   </footer>
 </main>
 
+<!-- ================= 纸账迁阅视图 ================= -->
+<main class="layout paper-view" id="viewPaper" hidden>
+  <section class="paper-kpi-row" aria-label="纸账复核指标">
+    <article class="paper-kpi">
+      <div class="pk-label">盖章账卷</div>
+      <div class="pk-value"><span id="pkSheets">–</span><small>份</small></div>
+      <div class="pk-sub" id="pkSheetsSub">48 份财务盖章账逐笔对照</div>
+    </article>
+    <article class="paper-kpi pk-recv">
+      <div class="pk-label">还原应收 · 充电吸收</div>
+      <div class="pk-value money" id="pkRecv">–</div>
+      <div class="pk-sub" id="pkRecvSub">按记账时倍率与流向还原</div>
+    </article>
+    <article class="paper-kpi pk-ref">
+      <div class="pk-label">还原应返 · 放电回送</div>
+      <div class="pk-value money" id="pkRef">–</div>
+      <div class="pk-sub" id="pkRefSub">整数分计算 · 精确到分</div>
+    </article>
+    <article class="paper-kpi pk-risk">
+      <div class="pk-label">争议 / 缺倍率</div>
+      <div class="pk-value"><span id="pkDisputes">–</span><small>笔争议</small><span class="pk-sep">/</span><span id="pkMissing">–</span><small>笔缺倍率</small></div>
+      <div class="pk-sub" id="pkGroups">同号账分组 –</div>
+    </article>
+    <article class="paper-kpi pk-perf">
+      <div class="pk-label">150 万区间账翻开总表</div>
+      <div class="pk-value"><span id="pkOpen">–</span><small>ms</small></div>
+      <div class="pk-sub" id="pkEv">争议证据最慢 – ms（红线 180）</div>
+    </article>
+  </section>
+
+  <section class="card seal-lock-card" id="newVolumeCard">
+    <div class="lock-left">
+      <div class="lock-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="24" height="24"><path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5zm-3 8V7a3 3 0 1 1 6 0v3zm3 4a1.6 1.6 0 0 1 1 2.87V19a1 1 0 1 1-2 0v-2.13A1.6 1.6 0 0 1 12 14z" fill="currentColor"/></svg>
+      </div>
+      <div class="lock-text">
+        <h2>新卷 · 新智能表同期电子日账 <span class="status-badge ok" id="nvStatus">已结清封账</span></h2>
+        <p class="hint" id="nvMeta">VOL-NEW-2026 · 结算单 XJ-NEW-20260618-48 · 96 行 · 结清于 2026-06-18 09:30</p>
+        <div class="fp-line">新卷指纹 <code id="nvFingerprint">–</code><span class="verify-pill" id="nvVerify">待复核</span></div>
+      </div>
+    </div>
+    <div class="lock-right">
+      <div class="lock-totals">
+        <span>新卷应收 <b id="nvRecv">–</b></span>
+        <span>新卷应返 <b id="nvRef">–</b></span>
+      </div>
+      <div class="lock-actions">
+        <button class="btn-secondary" id="nvVerifyBtn" type="button">复核新卷未被改动</button>
+        <span class="lock-note">补迁旧卷 / 录入旧账只写旧卷侧，不改变新卷结清状态</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="card paper-table-card" id="paperTableCard">
+    <div class="card-head wrap">
+      <div>
+        <h2>纸账总表 · 旧纸账与新表日账并排复核 <span class="tag" id="paperRowCount">– 行</span></h2>
+        <p class="hint">同号账号带 <b class="dup-mark">同号</b> 徽标，点击可展开同号各账，各自追到对应表计与原始功率证据</p>
+      </div>
+      <div class="paper-actions">
+        <button class="btn-secondary" id="paperPerfBtn" type="button">性能报告</button>
+        <button class="btn-secondary" id="paperMigrateBtn" type="button">补迁旧卷</button>
+        <button class="btn-primary btn-sm" id="paperEntryBtn" type="button">录入旧日账</button>
+      </div>
+    </div>
+    <div class="paper-controls">
+      <div class="search-box">
+        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M10 2a8 8 0 1 0 4.9 14.33l4.34 4.33 1.42-1.42-4.33-4.34A8 8 0 0 0 10 2zm0 2a6 6 0 1 1 0 12 6 6 0 0 1 0-12z" fill="currentColor"/></svg>
+        <input id="paperSearch" type="search" placeholder="搜索账号 / 行号 / 表计 / 盖章号 / 日期" autocomplete="off">
+      </div>
+      <div class="filter-chips" id="paperFilters">
+        <button class="chip active" type="button" data-filter="all">全部</button>
+        <button class="chip chip-fail" type="button" data-filter="dispute">争议 <i class="chip-n" id="fDisputeN">0</i></button>
+        <button class="chip chip-warn" type="button" data-filter="missing">缺倍率 <i class="chip-n" id="fMissingN">0</i></button>
+        <button class="chip" type="button" data-filter="dup">同号账 <i class="chip-n" id="fDupN">0</i></button>
+        <button class="chip chip-ok" type="button" data-filter="matched">已匹配</button>
+      </div>
+      <div class="vol-switch" id="paperVolSwitch" role="group" aria-label="卷别切换">
+        <button class="seg active" type="button" data-vol="both">新旧并排</button>
+        <button class="seg" type="button" data-vol="old">仅旧纸账</button>
+        <button class="seg" type="button" data-vol="new">仅新表</button>
+      </div>
+    </div>
+    <div class="table-wrap paper-table-wrap">
+      <table class="paper-table" id="paperTable">
+        <thead>
+          <tr>
+            <th>日期</th>
+            <th>账号 / 同号</th>
+            <th>卷别 · 对应表计</th>
+            <th>流向</th>
+            <th class="num">记账倍率</th>
+            <th class="num">表码差(表字)</th>
+            <th class="num">电量 kWh</th>
+            <th class="num">还原金额</th>
+            <th class="num">盖章金额</th>
+            <th class="num">差额(章−还原)</th>
+            <th>状态</th>
+            <th>原始功率证据</th>
+          </tr>
+        </thead>
+        <tbody id="paperBody"></tbody>
+      </table>
+    </div>
+    <div class="table-foot" id="paperTableFoot">加载纸账数据中…</div>
+  </section>
+
+  <section class="card missing-card" id="missingCard">
+    <div class="card-head wrap">
+      <div>
+        <h2>缺倍率的账单独列出 <span class="status-badge warn" id="missingCountBadge">0 笔</span></h2>
+        <p class="hint">缺记账倍率时无法还原应收 / 应返；在下方补录倍率，C 核心按整数分即时重算并回归总表对照 48 份盖章账</p>
+      </div>
+    </div>
+    <div class="missing-list" id="missingList"></div>
+  </section>
+
+  <section class="card paper-perf-card" id="paperPerfCard">
+    <div class="card-head wrap">
+      <div>
+        <h2>四核性能闸门 <span class="tag">1,500,000 张区间账 · 48B 定长记录 · 4 线程聚合</span></h2>
+        <p class="hint">读入 150 万张区间账并翻开总表 ≤ 4000 ms；点任意争议项到出现原始功率证据 ≤ 180 ms（96 点 × 15 分钟功率曲线，积分与账量闭合）</p>
+      </div>
+      <button class="btn-secondary" id="paperPerfRerunBtn" type="button">重新跑闸门</button>
+    </div>
+    <div class="paper-perf-grid" id="paperPerfGrid">
+      <div class="pp-metric">
+        <div class="ppm-label">翻开总表用时</div>
+        <div class="ppm-value pending" id="ppOpen">–</div>
+        <div class="ppm-limit" id="ppOpenLimit">红线 ≤ 4000 ms</div>
+      </div>
+      <div class="pp-metric">
+        <div class="ppm-label">争议证据最慢</div>
+        <div class="ppm-value pending" id="ppEv">–</div>
+        <div class="ppm-limit">红线 ≤ 180 ms · 8 个争议项</div>
+      </div>
+      <div class="pp-metric">
+        <div class="ppm-label">全量朴素复核</div>
+        <div class="ppm-value pending" id="ppCorrect">–</div>
+        <div class="ppm-limit" id="ppChecksum">150 万条 · 0 不一致</div>
+      </div>
+      <div class="pp-metric">
+        <div class="ppm-label">闸门总判定</div>
+        <div class="ppm-value pending" id="ppPass">–</div>
+        <div class="ppm-limit" id="ppMeta">等待报告</div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- 原始功率证据抽屉 -->
+<div class="drawer-mask" id="drawerMask" hidden></div>
+<aside class="evidence-drawer" id="evidenceDrawer" role="dialog" aria-modal="true" aria-label="原始功率证据" hidden>
+  <div class="drawer-head">
+    <div>
+      <h2>原始功率证据</h2>
+      <p class="hint" id="edSub">–</p>
+    </div>
+    <button class="icon-btn" id="drawerClose" type="button" aria-label="关闭证据抽屉">✕</button>
+  </div>
+  <div class="drawer-body">
+    <div class="ed-meta" id="edMeta"></div>
+    <div class="ed-chart-wrap" id="edChartWrap"><canvas id="evidenceCanvas"></canvas></div>
+    <div class="ed-integral" id="edIntegral"></div>
+    <div class="ed-timing" id="edTiming"></div>
+    <div class="ed-counterparts" id="edCounterparts"></div>
+  </div>
+</aside>
+
+<!-- 录入旧日账弹窗 -->
+<div class="modal-mask" id="entryModalMask" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-label="录入旧倍率电表历史日账">
+    <div class="modal-head">
+      <h2>录入旧倍率电表历史日账</h2>
+      <button class="icon-btn" id="entryClose" type="button" aria-label="关闭录入弹窗">✕</button>
+    </div>
+    <form id="entryForm" class="entry-form">
+      <label class="ef-field">日账账号
+        <input name="account_no" required maxlength="40" placeholder="如 P-OC1-20260501 或财务自编号">
+      </label>
+      <div class="form-row">
+        <label class="ef-field">记账日期
+          <input name="date" type="date" required>
+        </label>
+        <label class="ef-field">对应旧倍率表计
+          <select name="meter_id" id="entryMeter"></select>
+        </label>
+      </div>
+      <label class="ef-field">资金流向
+        <select name="direction">
+          <option value="charge">充电·吸收 → 应收</option>
+          <option value="discharge">放电·回送 → 应返</option>
+        </select>
+      </label>
+      <div class="form-row">
+        <label class="ef-field">表码差（表字）
+          <input name="dial_delta" type="number" step="0.001" min="0" required placeholder="如 120.500">
+        </label>
+        <label class="ef-field">记账倍率（留空 = 缺倍率）
+          <input name="multiplier" type="number" step="1" min="1" max="10000" placeholder="如 80；缺倍率请留空">
+        </label>
+      </div>
+      <div class="form-row">
+        <label class="ef-field">单价 元/kWh（留空取流向默认）
+          <input name="price_yuan" type="number" step="0.0001" min="0" placeholder="充电 0.72 / 放电 0.68">
+        </label>
+        <label class="ef-field">盖章金额 元（可选）
+          <input name="stamped_yuan" type="number" step="0.01" min="0" placeholder="如 5201.28，用于逐笔对照">
+        </label>
+      </div>
+      <label class="ef-field">备注
+        <input name="note" maxlength="120" placeholder="来源卷号 / 凭证说明（可选）">
+      </label>
+      <div class="form-calc" id="entryCalcPreview">填写表码差与倍率后，由 C 结算核心预览还原电量与应收 / 应返金额（整数分）</div>
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" id="entryCancel">取消</button>
+        <button type="submit" class="btn-primary" id="entrySubmit">保存并还原</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="paper-toast" id="paperToast" role="status" aria-live="polite" hidden></div>
+
 <script src="/app.js"></script>
+<script src="/paper.js"></script>
 </body>
 </html>

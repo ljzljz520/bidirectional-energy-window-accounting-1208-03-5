@@ -1,4 +1,5 @@
 #include "settle.h"
+#include "paper.h"
 
 #include <math.h>
 #include <stdarg.h>
@@ -343,6 +344,16 @@ static int cmd_daemon(void) {
                        chg, dis, chg - dis);
             }
             fflush(stdout);
+        } else if (strncmp(line, "PAPER", 5) == 0) {
+            char *pout = paper_daemon_handle(line);
+            if (pout) {
+                fputs(pout, stdout);
+                fputc('\n', stdout);
+                free(pout);
+            } else {
+                printf("{\"ok\":0,\"error\":\"paper handler 未处理\"}\n");
+            }
+            fflush(stdout);
         } else {
             printf("{\"ok\":0,\"error\":\"unknown command\"}\n");
             fflush(stdout);
@@ -360,7 +371,8 @@ static void usage(FILE *f) {
         "  settle-core bench  [--json]         2000万样本/8万查询双核批处理\n"
         "    [--samples N] [--queries N] [--threads K]\n"
         "    [--time-limit MS] [--mem-limit MIB]\n"
-        "  settle-core daemon                  行协议: STATE | Q t0 t1 | PING\n",
+        "  settle-core daemon                  行协议: STATE | Q t0 t1 | PING\n"
+        "  settle-core paper <bundle|perf|calc> 纸账迁阅 (48 盖章账 / 150 万区间账)\n",
         f);
 }
 
@@ -380,6 +392,9 @@ int main(int argc, char **argv) {
     }
     if (strcmp(argv[1], "daemon") == 0) {
         return cmd_daemon();
+    }
+    if (strcmp(argv[1], "paper") == 0) {
+        return paper_cmd_main(argc - 1, argv + 1);
     }
     if (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0 ||
         strcmp(argv[1], "help") == 0) {

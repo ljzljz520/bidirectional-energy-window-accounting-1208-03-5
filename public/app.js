@@ -613,7 +613,7 @@ function syncRecordRows() {
 }
 
 function syncPresetChips() {
-  document.querySelectorAll('.chip').forEach((c) => {
+  document.querySelectorAll('.chip[data-preset]').forEach((c) => {
     c.classList.toggle('active', c.dataset.preset === activePreset);
   });
 }
@@ -635,7 +635,7 @@ const PRESET_RANGES = {
 };
 
 function initPresets() {
-  document.querySelectorAll('.chip').forEach((chip) => {
+  document.querySelectorAll('.chip[data-preset]').forEach((chip) => {
     chip.addEventListener('click', () => {
       const key = chip.dataset.preset;
       const range = PRESET_RANGES[key]();
